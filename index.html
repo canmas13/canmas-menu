@@ -777,8 +777,9 @@ async function init(){
   const cfgReady = loadShopConfig().then(showReturnBanner);
   // 商品資料：先由自家後端讀取；失敗時才退回舊的 Cloudflare 代理
   const CF_PROXY = "https://canmas-proxy.unikch.workers.dev/?url=";
+  // 順序：自家後端 → 直接讀 Google 發佈的 CSV → 舊 Cloudflare 代理
   const sources=[API_BASE+"/catalog"];
-  if(SHEET_CSV_URL) sources.push(CF_PROXY+encodeURIComponent(SHEET_CSV_URL));
+  if(SHEET_CSV_URL) sources.push(SHEET_CSV_URL, CF_PROXY+encodeURIComponent(SHEET_CSV_URL));
   for(const src of sources){
     try{
       const res=await fetch(src);
