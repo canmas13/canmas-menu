@@ -762,13 +762,22 @@ function parseCSV(text){
 async function init(){
   buildTabs();
   const cfgReady = loadShopConfig().then(showReturnBanner);
+  // 商品資料：先由自家後端讀取；失敗時才退回舊的 Cloudflare 代理
   const CF_PROXY = "https://canmas-proxy.unikch.workers.dev/?url=";
-  if(SHEET_CSV_URL){
+  const sources=[API_BASE+"/catalog"];
+  if(SHEET_CSV_URL) sources.push(CF_PROXY+encodeURIComponent(SHEET_CSV_URL));
+  for(const src of sources){
     try{
-      const res=await fetch(CF_PROXY+encodeURIComponent(SHEET_CSV_URL));
-      const text=await res.text();
-      allData=parseCSV(text);
-    }catch(e){console.warn(e);}
+      const res=await fetch(src);
+      if(!res.ok) throw new Error("HTTP "+res.status);
+      const data=parseCSV(await res.text());
+      if(data.length){ allData=data; break; }
+      throw new Error("沒有商品資料");
+    }catch(e){console.warn("商品資料讀取失敗",src,e);}
+  }
+  if(!allData.length){
+    document.getElementById("list").innerHTML='<div class="no-result">商品清單暫時無法載入，請稍後重新整理，或直接聯繫我們。</div>';
+    await cfgReady; return;
   }
   render();
   await cfgReady;
