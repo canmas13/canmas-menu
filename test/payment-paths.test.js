@@ -107,7 +107,7 @@ test("reconcile：只查 2 分鐘～26 小時內未付款的信用卡單，已�
   await ctx.store.set("order:CMPAID01", seed({ orderNo: "CMPAID01", createdAt: at(15), paid: true }));
   await ctx.store.set("rl:abc", { n: 1 });
   const res = await makeHandler(ctx.deps)({});
-  assert.deepEqual(JSON.parse(res.body), { checked: 1, settled: 1, purged: 0 });
+  assert.deepEqual(JSON.parse(res.body), { checked: 1, settled: 1, purged: 0, followed: 0 });
   assert.deepEqual(queried, ["CMOK0001"]);
   assert.equal((await ctx.store.get("order:CMOK0001")).paid, true);
 });
@@ -129,4 +129,38 @@ test("reconcile：清除超過 90 天的訂單暫存與過期限流紀錄，近�
   assert.ok(await ctx.store.get("order:CMKEEP001"));
   assert.equal(await ctx.store.get("rl:old"), null);
   assert.ok(await ctx.store.get("rl:live"));
+});
+
+test("reconcile：補做建單時沒完成的動作（Sheet、店主信、客人信），成功的從待辦移除，不重複寄", async () => {
+  const { makeHandler } = require("../netlify/functions/reconcile");
+  let mailDown = true;
+  const ctx = makeDeps({ deps: { fetchImpl: fakeQuery("0") }, failMailTo: (m) => mailDown && m.to === "canmas13@gmail.com" });
+  const now = Date.parse("2026-11-12T11:45:12Z");
+  const at = (min) => new Date(now - min * 60000).toISOString();
+  const pendingAtm = seed({ orderNo: "CMPEND001", createdAt: at(12), paymentMethod: "atm", status: "待匯款" });
+  pendingAtm.pending = { sheet: true, ownerMail: true, customerMail: true };
+  pendingAtm.notified = { customer: false, owner: false };
+  pendingAtm.followupAttempts = 1;
+  await ctx.store.set("order:CMPEND001", pendingAtm);
+  const gaveUp = seed({ orderNo: "CMPEND002", createdAt: at(200), paymentMethod: "atm" });
+  gaveUp.pending = { sheet: true };
+  gaveUp.followupAttempts = 8;
+  await ctx.store.set("order:CMPEND002", gaveUp);
+
+  const run = async () => JSON.parse((await makeHandler(ctx.deps)({})).body);
+  assert.equal((await run()).followed, 1);
+  let o = await ctx.store.get("order:CMPEND001");
+  assert.deepEqual(o.pending, { ownerMail: true }); // 店主信仍失敗，留待下次
+  assert.equal(o.notified.customer, true);
+  assert.equal(ctx.sheetRows.length, 1);
+  assert.equal(ctx.sheetRows[0].orderNo, "CMPEND001"); // 已達重試上限的不再送
+
+  mailDown = false;
+  await run();
+  o = await ctx.store.get("order:CMPEND001");
+  assert.deepEqual(o.pending, {});
+  assert.equal(o.notified.owner, true);
+  assert.equal(ctx.sent.filter((m) => m.to === "customer@example.com").length, 1); // 客人信沒有重寄
+  await run();
+  assert.equal(ctx.sheetRows.length, 1);
 });

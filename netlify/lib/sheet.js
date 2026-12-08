@@ -2,11 +2,11 @@
 // 沿用既有的 Apps Script 介面（POST text/plain，內容為 JSON，回傳 {status:"ok"}）
 const { appsScriptUrl } = require("./config");
 
-async function callAppsScript(payload, { fetchImpl = fetch, url = appsScriptUrl(), secret = process.env.APPS_SCRIPT_SECRET } = {}) {
+async function callAppsScript(payload, { fetchImpl = fetch, url = appsScriptUrl(), secret = process.env.APPS_SCRIPT_SECRET, timeoutMs = 9000 } = {}) {
   // 若設了 APPS_SCRIPT_SECRET，隨請求附上；新版 Apps Script 設了同值的 SECRET 後只收這種請求
   const body = secret ? { ...payload, secret } : payload;
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 9000);
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, {
       method: "POST",

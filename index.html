@@ -237,10 +237,11 @@ select.form-input {
 const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR7xuhoS9wYuv5_vzG7TzWsQdUjdA7RkwHQJYycnvynDMU0if90IOJEUyLOH-N8Tht6SvLcuwDFtVID/pub?output=csv";
 
 // 訂單一律送到後端 create-order（驗證、重算金額、寫入 Sheet、寄信、串綠界都在後端）
-// 在 netlify.app 網域或本機測試時用同源路徑；正式網址 menu.canmas.com.tw 則呼叫 Netlify 上的函式
-const API_BASE = (location.hostname.endsWith(".netlify.app") || location.hostname === "localhost")
-  ? "/.netlify/functions"
-  : "https://canmasmenu.netlify.app/.netlify/functions";
+// 前端與函式同在 Netlify 專案 canmas-menu（正式網址 menu.canmas.com.tw），一律走同網域；
+// 只有從 GitHub Pages 備援網址開啟時，才跨網域呼叫正式站的函式
+const API_BASE = location.hostname.endsWith("github.io")
+  ? "https://menu.canmas.com.tw/.netlify/functions"
+  : "/.netlify/functions";
 
 // 店家設定（運費、免運門檻、匯款帳號）集中放在 shop-config.json，前後端共用
 let SHOP = {

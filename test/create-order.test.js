@@ -103,19 +103,67 @@ test("限流：同一個 Email 每小時第 5 次會被擋下（429）", async (
   assert.match(body.message, /頻繁/);
 });
 
-test("韌性：Sheet 失敗但店主信成功 → 訂單仍成立；兩者都失敗 → 回 500 且不顯示內部細節", async () => {
+test("韌性：Sheet 失敗但店主信成功 → 訂單仍成立；Sheet 與店主信都失敗但訂單已暫存 → 仍成立並交給排程補做", async () => {
   const sheetDown = makeDeps({ deps: { sheetAppend: async () => { throw new Error("apps script down"); } } });
   const a = await call(sheetDown, { paymentMethod: "atm", customer, items: items1 });
   assert.equal(a.res.statusCode, 200);
+  assert.deepEqual((await sheetDown.store.get("order:CM261112K7Q2M")).pending, { sheet: true });
 
   const bothDown = makeDeps({
     deps: { sheetAppend: async () => { throw new Error("apps script down"); } },
     failMailTo: (m) => m.to === "canmas13@gmail.com",
   });
   const b = await call(bothDown, { paymentMethod: "atm", customer, items: items1 });
-  assert.equal(b.res.statusCode, 500);
-  assert.match(b.body.message, /訂單未成立/);
-  assert.ok(!b.res.body.includes("apps script down"));
+  assert.equal(b.res.statusCode, 200);
+  const saved = await bothDown.store.get("order:CM261112K7Q2M");
+  assert.deepEqual(saved.pending, { sheet: true, ownerMail: true });
+  assert.equal(saved.followupAttempts, 1);
+  assert.equal(saved.notified.customer, true);
+});
+
+test("韌性：訂單暫存、Sheet、店主信全部失敗 → 回 500 且不顯示內部細節", async () => {
+  const { createMemoryStore } = require("../netlify/lib/store");
+  const store = createMemoryStore();
+  const realSet = store.set;
+  store.set = async (k, v) => { if (k.startsWith("order:")) throw new Error("blobs down"); return realSet(k, v); };
+  const ctx = makeDeps({
+    store,
+    deps: { sheetAppend: async () => { throw new Error("apps script down"); } },
+    failMailTo: (m) => m.to === "canmas13@gmail.com",
+  });
+  const { res, body } = await call(ctx, { paymentMethod: "atm", customer, items: items1 });
+  assert.equal(res.statusCode, 500);
+  assert.match(body.message, /訂單未成立/);
+  assert.ok(!res.body.includes("apps script down"));
+});
+
+test("韌性：Apps Script 卡住不回應 → 在時限內回覆成功，Sheet 交給排程補做", async () => {
+  const ctx = makeDeps({ deps: { sheetAppend: () => new Promise(() => {}), budgetMs: 50 } });
+  const t0 = Date.now();
+  const { res, body } = await call(ctx, { paymentMethod: "atm", customer, items: items1 });
+  assert.ok(Date.now() - t0 < 4000, "不能等到 Netlify 強制結束");
+  assert.equal(res.statusCode, 200);
+  assert.equal(body.email, "sent");
+  assert.deepEqual((await ctx.store.get("order:CM261112K7Q2M")).pending, { sheet: true });
+});
+
+test("韌性：商品表讀不到 → 改用 Blobs 快照計價；連快照都沒有 → 503 友善訊息", async () => {
+  const { parseCatalog } = require("../netlify/lib/catalog");
+  const { CSV } = require("./_helpers");
+  const ok = makeDeps();
+  await call(ok, { paymentMethod: "atm", customer, items: items1 }); // 成功讀取時存下快照
+  assert.ok((await ok.store.get("catalog:snapshot")).products.length);
+
+  const down = makeDeps({ deps: { getProducts: async () => { throw new Error("csv timeout"); } } });
+  await down.store.set("catalog:snapshot", { at: Date.now() - 3600000, products: parseCatalog(CSV) });
+  const a = await call(down, { paymentMethod: "atm", customer, items: items1 });
+  assert.equal(a.res.statusCode, 200);
+  assert.equal(a.body.total, 1110);
+
+  const none = makeDeps({ deps: { getProducts: async () => { throw new Error("csv timeout"); } } });
+  const b = await call(none, { paymentMethod: "atm", customer, items: items1 });
+  assert.equal(b.res.statusCode, 503);
+  assert.match(b.body.message, /商品清單暫時讀取不到/);
 });
 
 test("客人確認信寄不出去：訂單仍成立，email 狀態為 failed", async () => {
@@ -163,7 +211,8 @@ test("付款通知網址只信任自己的網域：偽造 Host 一律改回正�
     const res = await makeHandler(ctx.deps)(postEvent({ paymentMethod: "card", customer, items: items1 }, headers));
     return JSON.parse(res.body).ecpay.params.ReturnURL;
   };
-  assert.equal(await run({ host: "evil.example.com" }), "https://canmasmenu.netlify.app/.netlify/functions/callback");
-  assert.equal(await run({ "x-forwarded-host": "evil.example.com" }), "https://canmasmenu.netlify.app/.netlify/functions/callback");
+  assert.equal(await run({ host: "evil.example.com" }), "https://menu.canmas.com.tw/.netlify/functions/callback");
+  assert.equal(await run({ "x-forwarded-host": "evil.example.com" }), "https://menu.canmas.com.tw/.netlify/functions/callback");
   assert.equal(await run({ host: "deploy-preview-3--canmasmenu.netlify.app" }), "https://deploy-preview-3--canmasmenu.netlify.app/.netlify/functions/callback");
+  assert.equal(await run({ host: "menu.canmas.com.tw" }), "https://menu.canmas.com.tw/.netlify/functions/callback");
 });

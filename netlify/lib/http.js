@@ -5,6 +5,9 @@ const DEFAULT_ORIGINS = [
   /^https:\/\/menu\.canmas\.com\.tw$/,
   /^https:\/\/canmasmenu\.netlify\.app$/,
   /^https:\/\/[a-z0-9-]+--canmasmenu\.netlify\.app$/, // Netlify 分支/預覽部署
+  // 12/5 起正式站改由 Netlify 專案 canmas-menu 提供（前端與函式同網域）
+  /^https:\/\/canmas-menu\.netlify\.app$/,
+  /^https:\/\/[a-z0-9-]+--canmas-menu\.netlify\.app$/,
   /^http:\/\/localhost:\d+$/,
 ];
 

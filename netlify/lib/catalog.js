@@ -79,25 +79,45 @@ function parseCatalog(csvText) {
 
 let cache = { at: 0, products: null };
 const TTL_MS = 60 * 1000;
+const STALE_MS = 7 * 24 * 3600 * 1000; // 讀不到最新商品表時，7 天內的舊資料仍可用來計價
 
-async function fetchCatalog(url, { now = Date.now(), fetchImpl = fetch } = {}) {
-  if (cache.products && now - cache.at < TTL_MS) return cache.products;
+async function fetchOnce(url, fetchImpl, timeoutMs) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 8000);
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, { redirect: "follow", signal: ctl.signal });
     if (!res.ok) throw new Error(`商品表讀取失敗 HTTP ${res.status}`);
     const products = parseCatalog(await res.text());
     if (!products.length) throw new Error("商品表是空的");
-    cache = { at: now, products };
     return products;
   } finally {
     clearTimeout(timer);
   }
 }
 
+// 讀商品表：Google 發佈的 CSV 偶爾會卡住好幾秒，所以每次只等 timeoutMs，失敗再試一次；
+// 兩次都失敗時，先用這個執行個體記得的舊資料（7 天內），都沒有才丟錯
+async function fetchCatalog(url, { now = Date.now(), fetchImpl = fetch, timeoutMs = 3500, retries = 1 } = {}) {
+  if (cache.products && now - cache.at < TTL_MS) return cache.products;
+  let lastErr;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const products = await fetchOnce(url, fetchImpl, timeoutMs);
+      cache = { at: now, products };
+      return products;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (cache.products && now - cache.at < STALE_MS) {
+    console.warn("商品表讀取失敗，改用舊資料：", lastErr && lastErr.message);
+    return cache.products;
+  }
+  throw lastErr;
+}
+
 function clearCatalogCache() {
   cache = { at: 0, products: null };
 }
 
-module.exports = { parseCsv, parseCatalog, normName, fetchCatalog, clearCatalogCache };
+module.exports = { parseCsv, parseCatalog, normName, fetchCatalog, clearCatalogCache, STALE_MS };
