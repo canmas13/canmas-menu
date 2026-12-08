@@ -5,9 +5,10 @@
   functions = "netlify/functions"
 
 [build.environment]
-  # MAIL_FROM 是寄件人信箱（canmas13@gmail.com），本來就公開在網站與信件上；
-  # 它在 Netlify 被標成 secret，會讓密鑰掃描把網頁上的店家信箱誤判為外洩而擋下部署。只排除這一個鍵（店主 12/8 同意）。
-  SECRETS_SCAN_OMIT_KEYS = "MAIL_FROM"
+  # MAIL_FROM、GMAIL_USER 的值都是店家信箱 canmas13@gmail.com，本來就公開在網站與信件上；
+  # 它們在 Netlify 被標成 secret，會讓密鑰掃描把網頁上的店家信箱誤判為外洩而擋下部署（店主 12/8 同意排除）。
+  # 只排除這兩個鍵；GMAIL_APP_PASSWORD、APPS_SCRIPT_SECRET、綠界金鑰等照常掃描。
+  SECRETS_SCAN_OMIT_KEYS = "MAIL_FROM,GMAIL_USER"
 
 [functions]
   node_bundler = "esbuild"
